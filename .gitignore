@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.venv/
+.pytest_cache/
+data/
+dump/
+checkpoints/
+*.pth
+*.pt
+/TCGA-BRCA/
+tcga_brca.csv
