@@ -146,6 +146,35 @@ def _marginal_variance(block: Curvature, other_schur: Tensor) -> Tensor:
     return block.ii.reciprocal() + (block.gi / block.ii).square() / schur
 
 
+def initial_precision(template: Tensor, prior_precision: float, coupling_precision: float) -> tuple[Tensor, Curvature]:
+    """Independent ridge on every parameter and a quadratic global–local coupling."""
+    if not math.isfinite(prior_precision) or prior_precision <= 0:
+        raise ValueError("prior_precision must be finite and strictly positive")
+    if not math.isfinite(coupling_precision) or coupling_precision < 0:
+        raise ValueError("coupling_precision must be finite and nonnegative")
+    anchor = torch.full_like(template, prior_precision)
+    coupling = torch.full_like(template, coupling_precision)
+    return anchor, Curvature(coupling, anchor + coupling, -coupling)
+
+
+def gaussian_penalties(
+    block: Curvature, mean: Tensor, old_mean: Tensor, old_var: Tensor,
+    other_gg: Tensor, other_schur: Tensor,
+) -> tuple[Tensor, Tensor]:
+    """Compute the two penalties from one candidate leaf and peer aggregates."""
+    if mean.shape != old_mean.shape:
+        raise ValueError("Local mean vector must match the pre-task mean shape")
+    new_var = _marginal_variance(block, other_schur)
+    ratio = new_var / old_var
+    intra = 0.5 * ((ratio - 1) - ratio.log() + (mean - old_mean).square() / old_var).sum()
+    # The conditional 2 x 2 pair uses the raw global diagonal from every
+    # peer. The local marginal above instead uses their Schur contributions.
+    conditional_hub = other_gg + _eliminate_local(block)
+    removed = (block.gi / block.ii) * block.gi
+    inter = 0.5 * torch.log1p(removed / conditional_hub).sum()
+    return intra, inter
+
+
 @dataclass(frozen=True)
 class StarPosterior:
     """Task-boundary state. All precision entries and means are length-d vectors.
@@ -168,20 +197,12 @@ class StarPosterior:
         prior_precision: float = 1.0,
         coupling_precision: float = 0.1,
     ) -> StarPosterior:
-        if not math.isfinite(prior_precision) or prior_precision <= 0:
-            raise ValueError("prior_precision must be finite and strictly positive")
-        if not math.isfinite(coupling_precision) or coupling_precision < 0:
-            raise ValueError("coupling_precision must be finite and nonnegative")
         if not local_models or any(_layout(m) != _layout(global_model) for m in local_models):
             raise ValueError("At least one local model matching the global architecture is required")
         with torch.no_grad():
             g = flat_parameters(global_model)
             means = tuple(flat_parameters(m) for m in local_models)
-            anchor = torch.full_like(g, prior_precision)
-            coupling = torch.full_like(g, coupling_precision)
-            # Independent ridge on every centered parameter plus
-            # coupling_precision / 2 * ||delta_global - delta_local||^2.
-            block = Curvature(coupling, anchor + coupling, -coupling)
+            anchor, block = initial_precision(g, prior_precision, coupling_precision)
         return cls(anchor, (block,) * len(means), g, means)
 
 
@@ -217,19 +238,10 @@ class TaskPosterior:
         current-task contributions from the most recent refresh.
         """
         block = self._candidate(client, curvature)
-        old_mean = self.previous.local_means[client]
-        if mean.shape != old_mean.shape:
-            raise ValueError("Local mean vector must match the pre-task mean shape")
-        old_var = self.old_variances[client]
-        new_var = _marginal_variance(block, self._other_schur[client])
-        ratio = new_var / old_var
-        intra = 0.5 * ((ratio - 1) - ratio.log() + (mean - old_mean).square() / old_var).sum()
-        # Conditional pair precision is [[A, c], [c, b]], with A including
-        # all clients. A - c^2/b is formed from positive client contributions.
-        conditional_hub = self._other_gg[client] + _eliminate_local(block)
-        removed = (block.gi / block.ii) * block.gi
-        inter = 0.5 * torch.log1p(removed / conditional_hub).sum()
-        return intra, inter
+        return gaussian_penalties(
+            block, mean, self.previous.local_means[client], self.old_variances[client],
+            self._other_gg[client], self._other_schur[client],
+        )
 
     @torch.no_grad()
     def refresh(self, curvatures: Sequence[Curvature]) -> None:

@@ -1,11 +1,13 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
 import torch
 from PIL import Image
 
-from bayes_pfcl.data import load_federated_data
+from bayes_pfcl.data import load_client_data, load_federated_data
 
 
 class FederatedDataTests(unittest.TestCase):
@@ -31,6 +33,31 @@ class FederatedDataTests(unittest.TestCase):
             self.assertCountEqual(split_indices, range(len(a[0][0].dataset)))
             examples.append(split_values)
         self.assertTrue(examples[0].isdisjoint(examples[1]))
+
+    def test_site_shard_reads_only_the_assigned_site(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # This host has only site 1's data, even though the federation has 3 sites.
+            root = Path(directory) / "site-1"
+            root.mkdir()
+            manifest = {"dataset": "custom", "client_index": 1, "num_clients": 3,
+                        "num_classes": 4, "input_shape": [2], "task_classes": [[1, 3]]}
+            (root / "client.json").write_text(json.dumps(manifest))
+            arrays = {"train_x": np.ones((2, 2), dtype=np.float32), "train_y": np.array([1, 3]),
+                      "test_x": np.zeros((1, 2), dtype=np.float32), "test_y": np.array([3])}
+            np.savez(root / "task-0.npz", **arrays)
+            options = dict(shard_dir=str(Path(directory) / "site-{client_index}"),
+                           num_clients=3, num_tasks=1, classes_per_task=2)
+            site = load_client_data("custom", 1, **options)
+            self.assertEqual(site.num_clients, 3)
+            self.assertEqual(site.task_classes, [(1, 3)])
+            self.assertEqual(len(site.train[0]), 2)
+            self.assertEqual(int(site.test[0][0][1]), 3)
+            with self.assertRaisesRegex(ValueError, "client index"):
+                load_client_data("custom", 0, shard_dir=root)
+            arrays["test_y"] = np.array([2])
+            np.savez(root / "task-0.npz", **arrays)
+            with self.assertRaisesRegex(ValueError, "labels"):
+                load_client_data("custom", 1, **options)
 
     def test_tinyimagenet_annotations_use_training_class_indices(self):
         with tempfile.TemporaryDirectory() as directory:

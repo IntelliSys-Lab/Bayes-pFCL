@@ -3,3 +3,5 @@ torch>=2.5,<3
 torchvision>=0.20,<1
 numpy>=1.24,<3
 Pillow>=9
+nvflare==2.9.1
+filelock>=3

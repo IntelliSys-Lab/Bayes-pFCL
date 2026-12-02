@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,19 @@ _DEFAULTS = {
     "cifar100": (10, 4, 20),
     "tinyimagenet": (10, 6, 30),
 }
+
+
+def _dataset_key(name):
+    key = name.lower().replace("-", "").replace("_", "")
+    return {"emnistletters": "emnist", "tinyimagenet200": "tinyimagenet"}.get(key, key)
+
+
+def benchmark_dimensions(name):
+    """Return the default number of sites, tasks and classes per task."""
+    key = _dataset_key(name)
+    if key not in _DEFAULTS:
+        raise ValueError(f"Unknown dataset {name!r}; choices: {', '.join(_DEFAULTS)}")
+    return _DEFAULTS[key]
 
 
 def _emnist_label(target):
@@ -92,8 +106,16 @@ def _vision_data(name, root, download):
     else:
         options = {}
         cls, shape, count = datasets.CIFAR100, (3, 32, 32), 100
-    train, test = [cls(root, train=flag, transform=transform, download=download, **options)
-                   for flag in (True, False)]
+    if download:
+        # Simulator workers may share a cache. Only one worker prepares its archive.
+        from filelock import FileLock
+
+        root.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(root / f".bayes-pfcl-{name}.lock")):
+            train = cls(root, train=True, transform=transform, download=True, **options)
+    else:
+        train = cls(root, train=True, transform=transform, download=False, **options)
+    test = cls(root, train=False, transform=transform, download=False, **options)
     offset = int(name == "emnist")
     return (train, test, np.asarray(train.targets) - offset, np.asarray(test.targets) - offset,
             shape, count)
@@ -177,12 +199,9 @@ def _subsets(dataset, groups):
 def load_federated_data(name, root="data", *, seed=0, num_clients=None, num_tasks=None,
                         classes_per_task=None, alpha=1.0, download=False) -> FederatedData:
     """Load reproducible, sample-disjoint train/test client-task datasets; see DATASETS.md."""
-    key = name.lower().replace("-", "").replace("_", "")
-    key = {"emnistletters": "emnist", "tinyimagenet200": "tinyimagenet"}.get(key, key)
-    if key not in _DEFAULTS:
-        raise ValueError(f"Unknown dataset {name!r}; choices: {', '.join(_DEFAULTS)}")
+    key = _dataset_key(name)
     clients, tasks, per_task = [d if value is None else value for d, value in
-                                zip(_DEFAULTS[key], (num_clients, num_tasks, classes_per_task))]
+                                zip(benchmark_dimensions(name), (num_clients, num_tasks, classes_per_task))]
     if not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in (clients, tasks, per_task)):
         raise ValueError("num_clients, num_tasks and classes_per_task must be positive integers")
     if not math.isfinite(alpha) or alpha <= 0:
@@ -197,3 +216,57 @@ def load_federated_data(name, root="data", *, seed=0, num_clients=None, num_task
     tr, te = _partition(rng, np.asarray(tr_y), np.asarray(te_y), schedule, alpha)
     return FederatedData(_subsets(train, tr), _subsets(test, te), shape, count,
                          clients, tasks, per_task, schedule)
+
+
+@dataclass
+class ClientData:
+    train: list[Dataset]
+    test: list[Dataset]
+    input_shape: tuple[int, ...]
+    num_classes: int
+    num_clients: int
+    task_classes: list[tuple[int, ...]]
+
+
+def load_client_data(name, client_index, root="data", *, shard_dir=None, seed=0, num_clients=None,
+                     num_tasks=None, classes_per_task=None, alpha=1.0, download=False):
+    """Read a site-owned shard, or select this site's partition of a public benchmark."""
+    if shard_dir is None:
+        data = load_federated_data(name, root, seed=seed, num_clients=num_clients, num_tasks=num_tasks,
+                                   classes_per_task=classes_per_task, alpha=alpha, download=download)
+        if not 0 <= client_index < data.num_clients:
+            raise ValueError("Client index outside the benchmark population")
+        return ClientData(data.train[client_index], data.test[client_index], data.input_shape,
+                          data.num_classes, data.num_clients, data.task_classes[client_index])
+
+    directory = Path(str(shard_dir).format(client_index=client_index)).expanduser()
+    with (directory / "client.json").open(encoding="utf-8") as source:
+        spec = json.load(source)
+    if _dataset_key(spec["dataset"]) != _dataset_key(name) or spec["client_index"] != client_index:
+        raise ValueError("Shard dataset or client index differs from job configuration")
+    count, class_count = spec["num_clients"], spec["num_classes"]
+    shape = tuple(spec["input_shape"])
+    schedule = [tuple(labels) for labels in spec["task_classes"]]
+    if (not 0 <= client_index < count or class_count <= 0 or not shape or min(shape) < 1
+            or not schedule or (num_clients is not None and count != num_clients)
+            or (num_tasks is not None and len(schedule) != num_tasks)):
+        raise ValueError("Shard dimensions differ from job configuration")
+    train, test = [], []
+    for k, labels in enumerate(schedule):
+        if (not labels or len(labels) != len(set(labels)) or min(labels) < 0 or max(labels) >= class_count
+                or (classes_per_task is not None and len(labels) != classes_per_task)):
+            raise ValueError(f"Invalid global class list in shard task {k}")
+        with np.load(directory / f"task-{k}.npz", allow_pickle=False) as arrays:
+            for split, destination in (("train", train), ("test", test)):
+                x = arrays[f"{split}_x"]
+                y = arrays[f"{split}_y"]
+                if (x.ndim != len(shape) + 1 or x.shape[1:] != shape or not len(x)
+                        or not np.issubdtype(x.dtype, np.number) or np.iscomplexobj(x)
+                        or y.shape != (len(x),) or not np.issubdtype(y.dtype, np.integer)
+                        or not np.isin(y, labels).all()):
+                    raise ValueError(f"Invalid {split} inputs or labels in shard task {k}")
+                x = x.astype(np.float32, copy=False)
+                if not np.isfinite(x).all():
+                    raise ValueError(f"Nonfinite {split} inputs in shard task {k}")
+                destination.append(TensorDataset(torch.from_numpy(x), torch.from_numpy(y.astype(np.int64, copy=False))))
+    return ClientData(train, test, shape, class_count, count, schedule)

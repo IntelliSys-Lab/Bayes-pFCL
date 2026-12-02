@@ -28,6 +28,19 @@ An already reorganized validation tree at `val/<wnid>/` also works. Both splits 
 
 For each image benchmark the loader shuffles the global class list, gives each client a cyclic slice of K × C distinct classes, shuffles that slice, and groups it into K tasks of C classes. A class can occur on multiple clients. Examples of each class are divided across those eligible clients using a seeded Dirichlet draw with concentration `alpha`. The two official splits share the resulting allocation probabilities. To keep every assigned class observable on each eligible client, each split reserves one example per eligible client before allocating the rest. Every selected example occurs in exactly one client and task within its split. When requesting fewer client/task slots than there are classes, the unselected classes are omitted from the partitions.
 
+## Site-local data
+
+For a simulation on public data, each site reads the same benchmark source and trains and evaluates on its assigned indices. `--download` prepares torchvision data under a shared file lock. In a multi-machine deployment, set `BAYES_PFCL_DATA_ROOT` to the local benchmark path at each site.
+
+For physically separate samples, point `BAYES_PFCL_SHARD_DIR` on each site to its own prepared directory. The equivalent job argument is `--shard-dir`. An optional `{client_index}` placeholder expands to the zero-based index assigned by the ordered site list. The executor opens only its own manifest and arrays in this mode. The following manifest describes the first of two sites with four global classes and two tasks.
+
+```json
+{"dataset":"synthetic","client_index":0,"num_clients":2,"num_classes":4,
+ "input_shape":[8],"task_classes":[[2,0],[3,1]]}
+```
+
+Save it as `client.json`. Store one numeric NumPy archive `task-0.npz`, `task-1.npz`, … next to it. Each archive contains `train_x`, `train_y`, `test_x`, and `test_y`. Inputs must be finite, with shape `(examples, *input_shape)`. Label vectors must contain integer global class IDs drawn from that task's class list. Keep the model dimensions and label meanings consistent across sites. A job bundle carries the site configuration and code. Data paths are opened by the client executors.
+
 ## Programmatic access
 
 ```python

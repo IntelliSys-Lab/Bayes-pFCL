@@ -1,24 +1,17 @@
-"""Federated continual training with task-level or round-level Laplace updates."""
+"""Run or export a Bayes-pFCL job through NVIDIA FLARE."""
 import argparse
-import copy
 import json
 import math
 import random
-import sys
 import tempfile
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from .data import load_federated_data
-from .client import refresh_curvature, train_local
-from .evaluation import accuracy, final_metrics
-from .models import build_model
-from .posterior import StarPosterior, TaskPosterior
-from .server import aggregate_models, round_allocation
+from .data import benchmark_dimensions
 
 
 @dataclass(frozen=True)
@@ -84,91 +77,28 @@ def cpu_state(model):
 
 
 def train_federated(data, config, device="cpu", *, progress=False, checkpoint=None):
-    """Train all clients in sequence with a frozen server snapshot during each round."""
-    device = torch.device(device)
+    """Run an in-memory FederatedData experiment using independent FLARE sites."""
+    from .flare_job import simulate, stage_partitions
+
     config.validate(data.num_tasks)
-    if data.num_clients < 1:
-        raise ValueError("Expected at least one client")
-    seed_everything(config.seed)
-    global_model = build_model(data.input_shape, data.num_classes, name=config.model).to(device)
-    clients = [copy.deepcopy(global_model) for _ in range(data.num_clients)]
-    generators = [torch.Generator().manual_seed(config.seed + i + 1) for i in range(data.num_clients)]
-    enabled = bool(config.lambda_intra or config.lambda_inter)
-    posterior = None
-    if enabled:
-        posterior = StarPosterior.initialize(global_model, clients, prior_precision=config.prior_precision,
-                                             coupling_precision=config.coupling_precision)
-    history = [[] for _ in clients]
-    schedule = round_allocation(config.total_rounds, data.num_tasks)
-    for k, rounds in enumerate(schedule):
-        if progress:
-            print(f"Task {k + 1}/{data.num_tasks}: starting {rounds} communication rounds",
-                  file=sys.stderr, flush=True)
-        datasets = [data.train[i][k] for i in range(data.num_clients)]
-        sizes = [len(dataset) for dataset in datasets]
-        if min(sizes) < 1:
-            raise ValueError(f"At least one client has zero training samples in task {k}")
-        if config.aggregation == "samples":
-            total_samples = sum(sizes)
-            weights = [size / total_samples for size in sizes]
-        else:
-            weights = [1 / len(sizes)] * len(sizes)
-        task_state = TaskPosterior(posterior) if enabled else None
-        # Use fixed examples throughout each task so refreshes replace the same evidence.
-        refresh_indices = []
-        if enabled:
-            for i, size in enumerate(sizes):
-                subset_rng = torch.Generator().manual_seed(config.seed + k * data.num_clients + i + 1)
-                refresh_indices.append(torch.randperm(size, generator=subset_rng)[:config.refresh_samples].tolist())
-        for round_idx in range(rounds):
-            for i, client in enumerate(clients):
-                train_local(client, global_model, task_state, i, datasets[i], config, generators[i], device)
-            aggregate_models(global_model, clients, weights)
-            if enabled and (config.variant == "dynamic" or round_idx + 1 == rounds):
-                contributions = [
-                    refresh_curvature(global_model, client, datasets[i], config, refresh_indices[i], device)
-                    for i, client in enumerate(clients)
-                ]
-                task_state.refresh(contributions)
-                del contributions
-            completed = round_idx + 1
-            if progress and (completed == rounds or completed % max(1, (rounds + 3) // 4) == 0):
-                print(f"Task {k + 1}/{data.num_tasks}: round {completed}/{rounds} complete",
-                      file=sys.stderr, flush=True)
-        if enabled:
-            posterior = task_state.finish(global_model, clients)
-        for i, client in enumerate(clients):
-            history[i].append([
-                accuracy(client, data.test[i][seen], config.batch_size, device) for seen in range(k + 1)
-            ])
-    if checkpoint is not None:
-        with atomic_output(checkpoint) as temporary:
-            torch.save({
-                "global_model": cpu_state(global_model),
-                "personalized_models": [cpu_state(client) for client in clients],
-                "model": config.model,
-                "input_shape": tuple(data.input_shape),
-                "num_classes": data.num_classes,
-                "config": asdict(config),
-                "training_device": str(device),
-            }, temporary)
-    return {
-        "config": asdict(config),
-        "device": str(device),
-        "num_clients": data.num_clients,
-        "num_tasks": data.num_tasks,
-        "num_classes": data.num_classes,
-        "rounds_by_task": schedule,
-        "accuracy_history_percent": history,
-        **final_metrics(history),
-    }
+    with tempfile.TemporaryDirectory(prefix="bayes-pfcl-inputs-") as directory:
+        root = Path(directory)
+        stage_partitions(data, root)
+        return simulate(
+            dataset="custom", sites=[f"site-{i + 1}" for i in range(data.num_clients)],
+            num_tasks=data.num_tasks, classes_per_task=data.classes_per_task, config=config,
+            data_root=root, shard_dir=root / "{client_index}", device=device, alpha=1.0,
+            output=root / "metrics.json", checkpoint=checkpoint, workspace=root / "runs",
+            progress=progress,
+        )
 
 
 def main(argv=None, *, defaults=None):
     defaults = dict(defaults or {})
+    local_data_root = defaults.pop("data_root", Path("data"))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", default="synthetic")
-    parser.add_argument("--data-root", type=Path, default=Path("data"))
+    parser.add_argument("--data-root", type=Path, help="Public benchmark source on each site")
     parser.add_argument("--download", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--num-clients", type=int)
     parser.add_argument("--num-tasks", type=int)
@@ -193,6 +123,14 @@ def main(argv=None, *, defaults=None):
     parser.add_argument("--device", default="cpu", help="PyTorch device, e.g. cpu, cuda:0, mps")
     parser.add_argument("--output", type=Path, default=Path("dump/metrics.json"))
     parser.add_argument("--checkpoint", type=Path, help="Optional final global and personalized state dictionaries")
+    parser.add_argument("--export-job", type=Path,
+                        help="Export a deployable NVFlare job under this directory")
+    parser.add_argument("--workspace", type=Path,
+                        help="Parent directory for simulator runs (default: next to metrics)")
+    parser.add_argument("--sites", help="Comma-separated FLARE identities in client-index order")
+    parser.add_argument("--shard-dir", help="Per-site data directory, optionally containing {client_index}")
+    parser.add_argument("--task-timeout", type=int, default=1800,
+                        help="Maximum seconds for an individual FLARE task")
     parser.set_defaults(**defaults)
     args = parser.parse_args(argv)
     if "dataset" in defaults and args.dataset != defaults["dataset"]:
@@ -211,21 +149,44 @@ def main(argv=None, *, defaults=None):
         if getattr(args, option) is None:
             setattr(args, option, value)
     config = TrainingConfig(**{field: getattr(args, field) for field in TrainingConfig.__dataclass_fields__})
-    data = load_federated_data(
-        args.dataset, root=args.data_root, seed=args.seed, num_clients=args.num_clients,
-        num_tasks=args.num_tasks, classes_per_task=args.classes_per_task, alpha=args.alpha,
-        download=args.download,
+    from .flare_job import build_job, simulate
+
+    try:
+        n, k, c = benchmark_dimensions(args.dataset)
+    except ValueError:
+        if not args.shard_dir or None in (args.num_clients, args.num_tasks, args.classes_per_task):
+            parser.error("Custom datasets require --shard-dir, --num-clients, --num-tasks and --classes-per-task")
+        n, k, c = args.num_clients, args.num_tasks, args.classes_per_task
+    n = args.num_clients if args.num_clients is not None else n
+    k = args.num_tasks if args.num_tasks is not None else k
+    c = args.classes_per_task if args.classes_per_task is not None else c
+    if min(n, k, c) < 1 or not math.isfinite(args.alpha) or args.alpha <= 0:
+        parser.error("Client, task and class counts and alpha must be positive")
+    sites = [s.strip() for s in args.sites.split(",")] if args.sites else [f"site-{i + 1}" for i in range(n)]
+    if len(sites) != n:
+        parser.error("--sites must list one FLARE identity per client")
+    shard = args.shard_dir
+    if shard is not None and args.export_job is None:
+        shard = str(Path(shard).expanduser().resolve())
+    data_root = args.data_root
+    if args.export_job is None:
+        data_root = Path(data_root or local_data_root).expanduser().resolve()
+    elif data_root is None:
+        data_root = Path("data")
+    settings = dict(
+        dataset=args.dataset, sites=sites, num_tasks=k, classes_per_task=c, alpha=args.alpha,
+        config=config, data_root=data_root,
+        device=args.device, shard_dir=shard, download=args.download, timeout=args.task_timeout,
     )
-    result = train_federated(data, config, args.device, progress=True, checkpoint=args.checkpoint)
-    result["dataset"] = args.dataset
-    result["alpha"] = args.alpha
-    result["task_classes"] = [
-        [list(map(int, classes)) for classes in tasks] for tasks in data.task_classes
-    ]
+    if args.export_job is not None:
+        job = build_job(**settings, checkpoint="models.pt" if args.checkpoint is not None else None)
+        job.export_job(str(args.export_job.resolve()))
+        exported = args.export_job.resolve() / job.name
+        print(exported)
+        return exported
     output = Path(args.output)
-    contents = json.dumps(result, indent=2, allow_nan=False) + "\n"
-    with atomic_output(output) as temporary:
-        temporary.write_text(contents, encoding="utf-8")
+    result = simulate(**settings, output=output, checkpoint=args.checkpoint,
+                      workspace=args.workspace or output.parent / "nvflare")
     print(json.dumps({k: result[k] for k in ("accuracy_percent", "forgetting_percentage_points")}))
     return result
 

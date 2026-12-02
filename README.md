@@ -23,7 +23,22 @@ python Toy/main.py --variant dynamic --output Toy/dump/dynamic.json
 python Toy/main.py --variant static  --output Toy/dump/static.json
 ```
 
-For pip, use `python -m pip install -r requirements.txt` in an existing environment. GPU runs require a compatible PyTorch and torchvision pair. The Coder verification environment used PyTorch 2.8.0 and torchvision 0.23.0.
+For pip, use `python -m pip install -r requirements.txt` in an existing environment. GPU runs require a compatible PyTorch and torchvision pair. The Coder verification environment uses NVFlare 2.9.1, PyTorch 2.8.0 and torchvision 0.23.0.
+
+## Federated execution with NVIDIA FLARE
+
+Every benchmark launcher runs the NVFlare Simulator by default. The server waits for all configured sites in each phase. Each site keeps its personalized model, local optimizer inputs, task-start posterior and random generator. At the end of a training round it sends its model parameters and buffers for aggregation. At a curvature refresh it sends two vectors of precision summaries. The next round receives the global model and the site's aggregated posterior context. Task-boundary evaluation runs at each site and returns accuracy values. The [controller](bayes_pfcl/flare_controller.py) and [executor](bayes_pfcl/flare_executor.py) implement this exchange.
+
+The simulator starts one persistent worker per site. CPU is the default. On a single host, `--device cuda:0` places all simulated clients on that GPU, so budget memory for concurrent client models and Fisher computations. For separate machines, set `BAYES_PFCL_DEVICE` on each client. The server aggregates on CPU. Each invocation creates a fresh run directory under `dump/nvflare/` beside the requested metrics output by default (or under `--workspace`). It contains the exported job, the simulator workspace, logs, and the server artifacts. For diagnostics use `simulator.log`. Set `--task-timeout` in seconds when a phase needs more than the default 1800 seconds.
+
+To produce a job for a provisioned FLARE deployment, give it the identities of the clients. Their order maps to zero-based client indices. All listed sites are mandatory.
+
+```bash
+python Toy/main.py --num-clients 2 --sites site-1,site-2 \
+  --export-job Toy/dump/jobs --checkpoint models.pt
+```
+
+The exported directory is `Toy/dump/jobs/bayes_pfcl_dynamic/`. It includes job metadata, component configurations and the Python sources. With NVFlare and the requirements installed on the machines, submit that directory to a provisioned system through the FLARE admin console using `submit_job`. The server writes `metrics.json` and, if requested, `models.pt` in its job run directory. The [site data guide](DATASETS.md#site-local-data) describes how to configure local inputs. See the [NVIDIA FedJob documentation](https://nvflare.readthedocs.io/en/2.9.1/programming_guide/fed_job_api.html) for deployment details.
 
 ## Benchmarks
 
@@ -67,7 +82,7 @@ python Toy/main.py --checkpoint Toy/dump/models.pt
 python -m unittest discover -s tests -v
 ```
 
-The default output is `dump/metrics.json` inside the benchmark directory. `accuracy_history_percent[i][s][k]` is client `i`'s accuracy on task `k` after completing task `s`. Only learned tasks appear in each row. The final accuracy averages the last row equally over tasks and clients. Forgetting uses each old task's best earlier task-boundary accuracy minus its final accuracy, averaged equally over old tasks and clients (Eq. 26). Negative values record improvement on old tasks. The JSON also records the effective hyperparameters, task labels and round allocation. A checkpoint contains the final global and personalized state dictionaries, input shape and class count. Use `--help` on a launcher for the complete argument list.
+The default output is `dump/metrics.json` inside the benchmark directory. `accuracy_history_percent[i][s][k]` is client `i`'s accuracy on task `k` after completing task `s`. Only learned tasks appear in each row. The final accuracy averages the last row equally over tasks and clients. Forgetting uses each old task's best earlier task-boundary accuracy minus its final accuracy, averaged equally over old tasks and clients (Eq. 26). Negative values record improvement on old tasks. The JSON also records the effective hyperparameters, site identities and devices, task labels, round allocation and the number of posterior refreshes. A checkpoint contains the final global and personalized state dictionaries, input shape and class count. Use `--help` on a launcher for the complete argument list.
 
 ## Results reported in the paper
 
