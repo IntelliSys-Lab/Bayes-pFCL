@@ -2,7 +2,7 @@
 
 Qingyang Yu, Yang Hua, Hao Wang (UIUC), Yue Ning, Qizhen Zhang, and Hao Wang (Stevens)<br>
 *Advances in Neural Information Processing Systems (NeurIPS), 2026*<br>
-[[Paper](https://ryougish1k1.github.io/assets/pdf/bayes-pfcl.pdf)] · [[OpenReview](https://openreview.net/forum?id=qV1obunXod)] · [[NeurIPS](https://neurips.cc/virtual/2026/poster/149379)] · [[Poster](https://ryougish1k1.github.io/assets/pdf/bayes-pfcl-poster.pdf)] · [[Slides](https://ryougish1k1.github.io/assets/pdf/bayes-pfcl-slides.pdf)] · [[Talk](https://recorder-v3.slideslive.com/?share=115310&s=aad0aa9e-e356-4950-b63e-43cb1c46eb45)]
+[[Paper](https://ryougish1k1.github.io/assets/pdf/bayes-pfcl.pdf)]  [[OpenReview](https://openreview.net/forum?id=qV1obunXod)]  [[NeurIPS](https://neurips.cc/virtual/2026/poster/149379)]  [[Poster](https://ryougish1k1.github.io/assets/pdf/bayes-pfcl-poster.pdf)]  [[Slides](https://ryougish1k1.github.io/assets/pdf/bayes-pfcl-slides.pdf)]  [[Talk](https://recorder-v3.slideslive.com/?share=115310&s=aad0aa9e-e356-4950-b63e-43cb1c46eb45)]
 
 ## Updates
 
