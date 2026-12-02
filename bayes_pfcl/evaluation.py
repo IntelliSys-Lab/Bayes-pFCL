@@ -3,7 +3,7 @@
 import torch
 from torch.utils.data import DataLoader
 
-from .models import evaluation_mode
+from .model import evaluation_mode
 
 
 @torch.no_grad()

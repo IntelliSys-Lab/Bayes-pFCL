@@ -14,7 +14,7 @@ from .client import refresh_curvature, train_local
 from .data import load_client_data
 from .evaluation import accuracy
 from .federated_state import ClientPosterior, load_numpy_model, model_to_numpy
-from .models import build_model
+from .model import build_model
 from .server import round_allocation
 
 

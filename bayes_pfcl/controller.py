@@ -15,7 +15,7 @@ from nvflare.apis.shareable import Shareable
 
 from .evaluation import final_metrics
 from .federated_state import ServerPosterior, load_numpy_model, model_to_numpy
-from .models import build_model
+from .model import build_model
 from .server import aggregate_models, round_allocation
 from .training import TrainingConfig, atomic_output, cpu_state, seed_everything
 

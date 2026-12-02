@@ -4,7 +4,7 @@ import torch
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, Subset
 
-from .models import evaluation_mode
+from .model import evaluation_mode
 from .posterior import Curvature, empirical_fisher, flat_parameters
 
 

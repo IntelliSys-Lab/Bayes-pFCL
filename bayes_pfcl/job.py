@@ -13,8 +13,8 @@ import numpy as np
 import torch
 from nvflare import FedJob
 
-from .flare_controller import BayesPFCLController
-from .flare_executor import BayesPFCLExecutor
+from .controller import BayesPFCLController
+from .executor import BayesPFCLExecutor
 from .training import atomic_output
 
 

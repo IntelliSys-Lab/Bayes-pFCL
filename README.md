@@ -79,7 +79,7 @@ Each benchmark has a launcher and a file containing its defaults. All four launc
 | TinyImageNet | [TinyImageNet/main.py](TinyImageNet/main.py) | [TinyImageNet/configs/defaults.py](TinyImageNet/configs/defaults.py) |
 | Toy | [Toy/main.py](Toy/main.py) | [Toy/configs/defaults.py](Toy/configs/defaults.py) |
 
-The [FLARE job](bayes_pfcl/flare_job.py) connects a [server controller](bayes_pfcl/flare_controller.py) to a [client executor](bayes_pfcl/flare_executor.py) at each site. Clients train and evaluate locally. They send model updates after training, precision summaries at curvature refreshes, and accuracy values at task boundaries. See the [local objective](bayes_pfcl/client.py), [federated posterior state](bayes_pfcl/federated_state.py), and [aggregation](bayes_pfcl/server.py).
+The [FLARE job](bayes_pfcl/job.py) connects a [server controller](bayes_pfcl/controller.py) to a [client executor](bayes_pfcl/executor.py) at each site. Clients train and evaluate locally. They send model updates after training, precision summaries at curvature refreshes, and accuracy values at task boundaries. See the [local objective](bayes_pfcl/client.py), [federated posterior state](bayes_pfcl/federated_state.py), and [aggregation](bayes_pfcl/server.py).
 
 ## Running Experiments
 

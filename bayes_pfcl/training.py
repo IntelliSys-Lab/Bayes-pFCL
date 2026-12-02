@@ -78,7 +78,7 @@ def cpu_state(model):
 
 def train_federated(data, config, device="cpu", *, progress=False, checkpoint=None):
     """Run an in-memory FederatedData experiment using independent FLARE sites."""
-    from .flare_job import simulate, stage_partitions
+    from .job import simulate, stage_partitions
 
     config.validate(data.num_tasks)
     with tempfile.TemporaryDirectory(prefix="bayes-pfcl-inputs-") as directory:
@@ -149,7 +149,7 @@ def main(argv=None, *, defaults=None):
         if getattr(args, option) is None:
             setattr(args, option, value)
     config = TrainingConfig(**{field: getattr(args, field) for field in TrainingConfig.__dataclass_fields__})
-    from .flare_job import build_job, simulate
+    from .job import build_job, simulate
 
     try:
         n, k, c = benchmark_dimensions(args.dataset)
