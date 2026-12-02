@@ -17,9 +17,10 @@ import torch
 from torch import Tensor, nn
 
 from .posterior import (
-    Curvature, _eliminate_local, _marginal_variance, _others, flat_parameters,
-    gaussian_penalties, initial_precision,
+    Curvature, _eliminate_local, _marginal_variance, _others, gaussian_penalties,
+    initial_precision,
 )
+from .utility import flat_parameters
 
 
 def _array(tensor: Tensor) -> np.ndarray:

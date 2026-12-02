@@ -6,7 +6,8 @@ import torch
 from torch import nn
 
 from bayes_pfcl.federated_state import ClientPosterior, ServerPosterior, load_numpy_model, model_to_numpy
-from bayes_pfcl.posterior import Curvature, StarPosterior, TaskPosterior, flat_parameters
+from bayes_pfcl.posterior import Curvature, StarPosterior, TaskPosterior
+from bayes_pfcl.utility import flat_parameters
 
 
 def wire(payload):

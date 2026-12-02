@@ -1,5 +1,4 @@
 """Shared classifiers with one unmasked output per global class."""
-from contextlib import contextmanager
 from math import prod
 
 from torch import nn
@@ -31,15 +30,3 @@ def build_model(input_shape, num_classes, name="auto"):
         model.maxpool = nn.Identity()
         return model
     raise ValueError(f"Unknown classifier: {name}")
-
-
-@contextmanager
-def evaluation_mode(*models):
-    modes = [model.training for model in models]
-    try:
-        for model in models:
-            model.eval()
-        yield
-    finally:
-        for model, mode in zip(models, modes):
-            model.train(mode)

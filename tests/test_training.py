@@ -11,8 +11,8 @@ import torch
 from bayes_pfcl.data import load_federated_data
 from bayes_pfcl.model import build_model
 from bayes_pfcl.evaluation import accuracy, final_metrics
-from bayes_pfcl.server import round_allocation
 from bayes_pfcl.training import main
+from bayes_pfcl.utility import round_allocation
 
 
 class TrainingTests(unittest.TestCase):

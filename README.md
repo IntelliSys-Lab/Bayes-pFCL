@@ -7,7 +7,7 @@ Qingyang Yu, Yang Hua, Hao Wang (UIUC), Yue Ning, Qizhen Zhang, and Hao Wang (St
 
 ## Updates
 
-- **December 2, 2026** — Added NVIDIA FLARE training and job export for both Bayes-pFCL variants.
+- **December 2, 2026** — Added NVIDIA FLARE Collab API training and job export for both Bayes-pFCL variants.
 - **September 24, 2026** — Bayes-pFCL was accepted at NeurIPS 2026.
 
 ## Outline for This README
@@ -79,7 +79,7 @@ Each benchmark has a launcher and a file containing its defaults. All four launc
 | TinyImageNet | [TinyImageNet/main.py](TinyImageNet/main.py) | [TinyImageNet/configs/defaults.py](TinyImageNet/configs/defaults.py) |
 | Toy | [Toy/main.py](Toy/main.py) | [Toy/configs/defaults.py](Toy/configs/defaults.py) |
 
-The [FLARE job](bayes_pfcl/job.py) connects a [server controller](bayes_pfcl/controller.py) to a [client executor](bayes_pfcl/executor.py) at each site. Clients train and evaluate locally. They send model updates after training, precision summaries at curvature refreshes, and accuracy values at task boundaries. See the [local objective](bayes_pfcl/client.py), [federated posterior state](bayes_pfcl/federated_state.py), and [aggregation](bayes_pfcl/server.py).
+Training runs on the NVIDIA FLARE Collab API. The [job recipe](bayes_pfcl/job.py) pairs a [server workflow](bayes_pfcl/server.py) with a [client](bayes_pfcl/client.py) at each site. The server calls the `initialize`, `train`, `refresh` and `evaluate` methods that each client publishes. Clients train and evaluate locally. They return model updates after training, precision summaries at curvature refreshes, and accuracy values at task boundaries. The same two files contain the local objective and the aggregation rule. See also the [federated posterior state](bayes_pfcl/federated_state.py).
 
 ## Running Experiments
 
@@ -107,15 +107,15 @@ python Toy/main.py --checkpoint Toy/dump/models.pt
 python -m unittest discover -s tests -v
 ```
 
-**Inspect a simulator run.** Each launcher starts the NVIDIA FLARE Simulator with a persistent worker per site. CPU is the default. With `--device cuda:0`, all simulated clients share that GPU and the server aggregates on CPU. Each invocation creates a fresh `nvflare/run-*/` directory beside the requested metrics file. It contains the exported job, server artifacts and `simulator.log`. Use `--workspace` to choose another parent directory or `--task-timeout` to change the default 1,800-second phase timeout. Run a launcher with `--help` for all options.
+**Inspect a simulator run.** Each launcher starts the NVIDIA FLARE Simulator with a persistent worker per site. CPU is the default. With `--device cuda:0`, all simulated clients share that GPU and the server aggregates on CPU. Each invocation creates a fresh `nvflare/run-*/` directory beside the requested metrics file. It contains the run settings, the exported job, the simulator workspace and `simulator.log`. Use `--workspace` to choose another parent directory or `--task-timeout` to change the default 1,800-second limit on each call to a site. Run a launcher with `--help` for all options.
 
-**Export a job for provisioned sites.** Supply client identities in client-index order. All listed sites must participate. Set `BAYES_PFCL_DEVICE` on each client to select its device. Use `BAYES_PFCL_DATA_ROOT` for a local benchmark copy or `BAYES_PFCL_SHARD_DIR` for individually prepared site data. See the [site-local data guide](DATASETS.md#site-local-data).
+**Export a job for provisioned sites.** Supply client identities in client-index order. The job deploys to exactly these sites and all of them must participate. The Collab API is a technical preview, so every site must run NVIDIA FLARE 2.9.0 or later and authorize the submitter's custom code. Set `BAYES_PFCL_DEVICE` on each client to select its device. Use `BAYES_PFCL_DATA_ROOT` for a local benchmark copy or `BAYES_PFCL_SHARD_DIR` for individually prepared site data. See the [site-local data guide](DATASETS.md#site-local-data).
 
 ```bash
 python Toy/main.py --num-clients 2 --sites site-1,site-2 --export-job Toy/dump/jobs --checkpoint models.pt
 ```
 
-Submit the exported `Toy/dump/jobs/bayes_pfcl_dynamic/` directory with `submit_job` in the FLARE admin console. The deployed server writes `metrics.json` and the requested `models.pt` in its job run directory. See the [NVIDIA FLARE FedJob guide](https://nvflare.readthedocs.io/en/2.9.1/programming_guide/fed_job_api.html).
+Submit the exported `Toy/dump/jobs/bayes_pfcl_dynamic/` directory with `submit_job` in the FLARE admin console. The deployed server writes `metrics.json` and the requested `models.pt` in its job run directory. See the [NVIDIA FLARE Collab API guide](https://nvflare.readthedocs.io/en/2.9.1/user_guide/data_scientist_guide/collab_api.html).
 
 ## Experimental Results
 

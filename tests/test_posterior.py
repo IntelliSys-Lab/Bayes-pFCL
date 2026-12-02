@@ -3,7 +3,8 @@ import unittest
 import torch
 from torch import nn
 
-from bayes_pfcl.posterior import Curvature, StarPosterior, TaskPosterior, empirical_fisher, flat_parameters
+from bayes_pfcl.posterior import Curvature, StarPosterior, TaskPosterior, empirical_fisher
+from bayes_pfcl.utility import flat_parameters
 
 
 def dense_precision(anchor, blocks):

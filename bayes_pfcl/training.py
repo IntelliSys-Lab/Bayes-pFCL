@@ -2,14 +2,9 @@
 import argparse
 import json
 import math
-import random
 import tempfile
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-
-import numpy as np
-import torch
 
 from .data import benchmark_dimensions
 
@@ -46,34 +41,6 @@ class TrainingConfig:
         for value in (self.lambda_intra, self.lambda_inter, self.coupling_precision):
             if not math.isfinite(value) or value < 0:
                 raise ValueError("Regularization weights and coupling_precision must be finite and nonnegative")
-
-
-def seed_everything(seed):
-    random.seed(seed)
-    np.random.seed(seed % (2**32))
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
-    torch.backends.cudnn.benchmark = False
-    torch.backends.cudnn.deterministic = True
-
-
-@contextmanager
-def atomic_output(destination):
-    """Write alongside the destination, then replace it after successful serialization."""
-    destination = Path(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as temporary:
-        path = Path(temporary.name)
-    try:
-        yield path
-        path.replace(destination)
-    finally:
-        path.unlink(missing_ok=True)
-
-
-def cpu_state(model):
-    return {name: tensor.detach().cpu() for name, tensor in model.state_dict().items()}
 
 
 def train_federated(data, config, device="cpu", *, progress=False, checkpoint=None):
@@ -130,7 +97,7 @@ def main(argv=None, *, defaults=None):
     parser.add_argument("--sites", help="Comma-separated FLARE identities in client-index order")
     parser.add_argument("--shard-dir", help="Per-site data directory, optionally containing {client_index}")
     parser.add_argument("--task-timeout", type=int, default=1800,
-                        help="Maximum seconds for an individual FLARE task")
+                        help="Maximum seconds for one call to a site")
     parser.set_defaults(**defaults)
     args = parser.parse_args(argv)
     if "dataset" in defaults and args.dataset != defaults["dataset"]:
@@ -149,7 +116,7 @@ def main(argv=None, *, defaults=None):
         if getattr(args, option) is None:
             setattr(args, option, value)
     config = TrainingConfig(**{field: getattr(args, field) for field in TrainingConfig.__dataclass_fields__})
-    from .job import build_job, simulate
+    from .job import build_recipe, simulate
 
     try:
         n, k, c = benchmark_dimensions(args.dataset)
@@ -179,9 +146,9 @@ def main(argv=None, *, defaults=None):
         device=args.device, shard_dir=shard, download=args.download, timeout=args.task_timeout,
     )
     if args.export_job is not None:
-        job = build_job(**settings, checkpoint="models.pt" if args.checkpoint is not None else None)
-        job.export_job(str(args.export_job.resolve()))
-        exported = args.export_job.resolve() / job.name
+        recipe = build_recipe(**settings, checkpoint="models.pt" if args.checkpoint is not None else None)
+        recipe.export(str(args.export_job.resolve()))
+        exported = args.export_job.resolve() / recipe.job_name
         print(exported)
         return exported
     output = Path(args.output)

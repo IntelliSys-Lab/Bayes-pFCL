@@ -20,10 +20,7 @@ from torch import Tensor, nn
 from torch.func import functional_call, grad, vmap
 from torch.nn import functional as F
 
-
-def flat_parameters(model: nn.Module) -> Tensor:
-    """Return the model coordinates in named_parameters order, retaining autograd."""
-    return torch.cat([p.reshape(-1) for p in model.parameters()])
+from .utility import flat_parameters
 
 
 def _layout(model: nn.Module) -> tuple:
